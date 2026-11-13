@@ -8,4 +8,7 @@ public class SpravkaType
     public int ValidDays { get; set; }
     public bool NeedsDoctorExam { get; set; }
     public bool ForChildren { get; set; }
+
+    public ICollection<Spravka> Spravkas { get; set; }
+    = new List<Spravka>();
 }

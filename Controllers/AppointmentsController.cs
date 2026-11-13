@@ -1,120 +1,100 @@
 using MedicalApi.Models;
+using MedicalApi.Repositories;
 using Microsoft.AspNetCore.Mvc;
 
-// Свой модуль: запись на приём к врачу
+namespace MedicalApi.Controllers;
+
 [ApiController]
 [Route("api/[controller]")]
 public class AppointmentsController : ControllerBase
 {
-    public static List<Appointment> Appointments = new List<Appointment>
-    {
-        new Appointment { Id = 1, PatientId = 1, DoctorName = "Терапевт", Time = new DateTime(2026, 12, 1, 10, 0, 0), Reason = "Профосмотр" },
-    };
+    private readonly IAppointmentRepository _repository;
 
-    private static int _nextId = 2;
-
-    // GET /api/appointments?patientId=1
-    [HttpGet]
-    public List<Appointment> GetAll(int? patientId)
+    public AppointmentsController(IAppointmentRepository repository)
     {
-        if (patientId == null)
-        {
-            return Appointments;
-        }
-        return Appointments.Where(a => a.PatientId == patientId).ToList();
+        _repository = repository;
     }
 
-    [HttpGet("{id:int}")]
-    [ProducesResponseType(typeof(Appointment), StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<Appointment> GetById([FromRoute] int id)
+    // GET: api/appointments
+    [HttpGet]
+    public async Task<IActionResult> GetAll()
     {
-        Appointment? appointment = Appointments.FirstOrDefault(a => a.Id == id);
+        var appointments = await _repository.GetAllAsync();
+
+        return Ok(appointments);
+    }
+
+    // GET: api/appointments/1
+    [HttpGet("{id:int}")]
+    public async Task<IActionResult> GetById([FromRoute] int id)
+    {
+        var appointment = await _repository.GetByIdAsync(id);
+
         if (appointment == null)
-        {
-            return NotFound();
-        }
+            return NotFound("Запись не найдена");
+
         return Ok(appointment);
     }
 
+    // GET: api/appointments/patient/1
+    [HttpGet("patient/{patientId:int}")]
+    public async Task<IActionResult> GetByPatientId([FromRoute] int patientId)
+    {
+        var appointments =
+            await _repository.GetByPatientIdAsync(patientId);
+
+        return Ok(appointments);
+    }
+
+    // POST: api/appointments
     [HttpPost]
-    [ProducesResponseType(typeof(Appointment), StatusCodes.Status201Created)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public ActionResult<Appointment> Create(Appointment appointment)
+    public async Task<IActionResult> Create(Appointment appointment)
     {
-        string? error = Validate(appointment, null);
-        if (error != null)
-        {
-            return BadRequest(error);
-        }
+        var newAppointment = await _repository.AddAsync(appointment);
 
-        appointment.Id = _nextId++;
-        Appointments.Add(appointment);
-        return CreatedAtAction(nameof(GetById), new { id = appointment.Id }, appointment);
+        if (newAppointment == null)
+            return Conflict(
+                "Пациент или врач не найдены, либо время уже занято");
+
+        return CreatedAtAction(
+            nameof(GetById),
+            new { id = newAppointment.Id },
+            newAppointment
+        );
     }
 
-    [HttpPut("{id:int}")]
-    [ProducesResponseType(typeof(Appointment), StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<Appointment> Update([FromRoute] int id, Appointment appointment)
+    // PATCH: api/appointments/1/status
+    [HttpPatch("{id:int}/status")]
+    public async Task<IActionResult> UpdateStatus(
+        [FromRoute] int id, [FromBody] string status)
     {
-        Appointment? existing = Appointments.FirstOrDefault(a => a.Id == id);
-        if (existing == null)
+        string[] allowedStatuses =
         {
-            return NotFound();
-        }
+            "Scheduled",
+            "Completed",
+            "Cancelled"
+        };
 
-        string? error = Validate(appointment, id);
-        if (error != null)
-        {
-            return BadRequest(error);
-        }
+        if (!allowedStatuses.Contains(status))
+            return BadRequest("Недопустимый статус записи");
 
-        existing.PatientId = appointment.PatientId;
-        existing.DoctorName = appointment.DoctorName;
-        existing.Time = appointment.Time;
-        existing.Reason = appointment.Reason;
-        return Ok(existing);
+        var updated = await _repository.UpdateStatusAsync(id, status);
+
+        if (!updated)
+            return NotFound("Запись не найдена");
+
+        return Ok("Статус записи изменён");
     }
 
+    // DELETE: api/appointments/1
     [HttpDelete("{id:int}")]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult Delete([FromRoute] int id)
+    public async Task<IActionResult> Delete([FromRoute] int id)
     {
-        Appointment? appointment = Appointments.FirstOrDefault(a => a.Id == id);
-        if (appointment == null)
-        {
-            return NotFound();
-        }
+        var deleted = await _repository.DeleteAsync(id);
 
-        Appointments.Remove(appointment);
+        if (!deleted)
+            return NotFound("Запись не найдена");
+
         return NoContent();
-    }
-
-    private static string? Validate(Appointment appointment, int? ignoreId)
-    {
-        if (!PatientsController.Patients.Any(p => p.Id == appointment.PatientId))
-        {
-            return "Пациент с таким patientId не найден";
-        }
-        if (string.IsNullOrWhiteSpace(appointment.DoctorName))
-        {
-            return "Укажите врача";
-        }
-        if (string.IsNullOrWhiteSpace(appointment.Reason))
-        {
-            return "Укажите причину обращения";
-        }
-        if (appointment.Time <= DateTime.Now)
-        {
-            return "Время приёма должно быть в будущем";
-        }
-        if (Appointments.Any(a => a.DoctorName == appointment.DoctorName && a.Time == appointment.Time && a.Id != ignoreId))
-        {
-            return "Этот врач уже занят в указанное время. Выберите другое время";
-        }
-        return null;
     }
 }
